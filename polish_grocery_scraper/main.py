@@ -20,8 +20,8 @@ from datetime import datetime, timedelta
 from typing import List, Dict, Any
 
 from database import Database
-from scrapers import FriscoScraper, BiedronkaScraper, KauflandScraper
-from metrics import calculate_metrics, get_store_summary
+from scrapers import FriscoScraper, BiedronkaScraper, KauflandScraper, LidlScraper, AuchanScraper, CarrefourScraper
+from metrics import calculate_metrics, get_store_summary, calculate_price_index, calculate_basket_cost
 from report import generate_report
 
 
@@ -69,6 +69,42 @@ DEMO_PRODUCTS: List[tuple] = [
     ("Croissant maślany",              "Bread & Bakery",      "szt",    3.49, "Kaufland.pl"),
     ("Pepsi 2L",                       "Beverages",           "2 l",    6.99, "Kaufland.pl"),
     ("Sok jabłkowy 1L",                "Beverages",           "1 l",    5.99, "Kaufland.pl"),
+    # --- Lidl.pl ---
+    ("Mleko UHT 1L",               "Dairy & Eggs",        "1 l",    3.19, "Lidl.pl"),
+    ("Jajka M 10szt",              "Dairy & Eggs",        "10 szt", 8.49, "Lidl.pl"),
+    ("Masło 200g",                 "Dairy & Eggs",        "200 g",  6.99, "Lidl.pl"),
+    ("Jogurt naturalny 400g",      "Dairy & Eggs",        "400 g",  3.49, "Lidl.pl"),
+    ("Pierś z kurczaka 500g",      "Meat & Fish",         "500 g", 13.99, "Lidl.pl"),
+    ("Polędwica łososia 300g",     "Meat & Fish",         "300 g", 21.99, "Lidl.pl"),
+    ("Banany 1kg",                 "Fruits & Vegetables", "1 kg",   3.49, "Lidl.pl"),
+    ("Ziemniaki 1kg",              "Fruits & Vegetables", "1 kg",   4.49, "Lidl.pl"),
+    ("Chleb 500g",                 "Bread & Bakery",      "500 g",  4.99, "Lidl.pl"),
+    ("Woda 1.5L",                  "Beverages",           "1.5 l",  1.99, "Lidl.pl"),
+    ("Sok jabłkowy 1L",            "Beverages",           "1 l",    4.49, "Lidl.pl"),
+    # --- Auchan.pl ---
+    ("Mleko świeże 1L",            "Dairy & Eggs",        "1 l",    3.79, "Auchan.pl"),
+    ("Jajka L 10szt",              "Dairy & Eggs",        "10 szt",10.99, "Auchan.pl"),
+    ("Masło extra 200g",           "Dairy & Eggs",        "200 g",  8.29, "Auchan.pl"),
+    ("Śmietana 18% 400ml",         "Dairy & Eggs",        "400 ml", 5.49, "Auchan.pl"),
+    ("Łosoś filet 300g",           "Meat & Fish",         "300 g", 24.99, "Auchan.pl"),
+    ("Wołowina mielona 500g",      "Meat & Fish",         "500 g", 19.99, "Auchan.pl"),
+    ("Jabłka 1kg",                 "Fruits & Vegetables", "1 kg",   5.49, "Auchan.pl"),
+    ("Papryka czerwona",           "Fruits & Vegetables", "szt",    3.49, "Auchan.pl"),
+    ("Bagietka 250g",              "Bread & Bakery",      "250 g",  4.49, "Auchan.pl"),
+    ("Woda 1.5L",                  "Beverages",           "1.5 l",  2.29, "Auchan.pl"),
+    ("Sok pomarańczowy 1L",        "Beverages",           "1 l",    7.99, "Auchan.pl"),
+    # --- Carrefour.pl ---
+    ("Mleko 1L",                   "Dairy & Eggs",        "1 l",    3.59, "Carrefour.pl"),
+    ("Jajka L 10szt",              "Dairy & Eggs",        "10 szt",10.49, "Carrefour.pl"),
+    ("Ser żółty 100g",             "Dairy & Eggs",        "100 g",  4.49, "Carrefour.pl"),
+    ("Jogurt grecki 150g",         "Dairy & Eggs",        "150 g",  3.99, "Carrefour.pl"),
+    ("Kurczak cały 1kg",           "Meat & Fish",         "1 kg",  12.99, "Carrefour.pl"),
+    ("Schab wieprzowy 500g",       "Meat & Fish",         "500 g", 17.49, "Carrefour.pl"),
+    ("Banany 1kg",                 "Fruits & Vegetables", "1 kg",   4.49, "Carrefour.pl"),
+    ("Pomidory 500g",              "Fruits & Vegetables", "500 g",  6.99, "Carrefour.pl"),
+    ("Chleb 500g",                 "Bread & Bakery",      "500 g",  5.99, "Carrefour.pl"),
+    ("Pepsi 2L",                   "Beverages",           "2 l",    6.49, "Carrefour.pl"),
+    ("Woda 1.5L",                  "Beverages",           "1.5 l",  2.19, "Carrefour.pl"),
 ]
 
 
@@ -118,9 +154,10 @@ def seed_demo_data(db: Database, days: int = 400):
             )
 
     db.save_prices(records)
+    n_stores = len({p[4] for p in DEMO_PRODUCTS})
     print(
         f"Seeded {len(records)} price records "
-        f"({len(DEMO_PRODUCTS)} products × {days + 1} days across 3 stores)"
+        f"({len(DEMO_PRODUCTS)} products × {days + 1} days across {n_stores} stores)"
     )
 
 
@@ -132,6 +169,9 @@ SCRAPER_MAP = {
     "frisco":    FriscoScraper,
     "biedronka": BiedronkaScraper,
     "kaufland":  KauflandScraper,
+    "lidl":      LidlScraper,
+    "auchan":    AuchanScraper,
+    "carrefour": CarrefourScraper,
 }
 
 
@@ -190,7 +230,9 @@ def main():
             return
         metrics_df    = calculate_metrics(df)
         store_summary = get_store_summary(metrics_df)
-        generate_report(df, metrics_df, store_summary, args.output)
+        basket_df     = calculate_basket_cost(df)
+        price_idx_df  = calculate_price_index(df)
+        generate_report(df, metrics_df, store_summary, basket_df, price_idx_df, args.output)
         print(f"Open {args.output} in your browser to view the report.")
 
     db.close()

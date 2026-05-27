@@ -84,6 +84,68 @@ def calculate_metrics(df: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
+def calculate_price_index(df: pd.DataFrame) -> pd.DataFrame:
+    """
+    For each store × category, compute average current price then express as
+    an index where the cheapest store for that category = 100.
+    Returns a pivot: rows=stores, columns=categories, values=price_index.
+    """
+    if df.empty:
+        return pd.DataFrame()
+
+    df2 = df.copy()
+    df2["date"] = df2["scraped_at"].dt.normalize()
+    latest_date_per = df2.groupby(["store", "product_id"])["date"].max().reset_index()
+    latest = df2.merge(latest_date_per, on=["store", "product_id", "date"])
+
+    cat = (
+        latest.groupby(["store", "category"])["price"]
+        .mean()
+        .reset_index()
+        .rename(columns={"price": "avg_price"})
+    )
+    cat_min = cat.groupby("category")["avg_price"].min().rename("min_price")
+    cat = cat.join(cat_min, on="category")
+    cat["price_index"] = (cat["avg_price"] / cat["min_price"] * 100).round(1)
+
+    pivot = cat.pivot(index="store", columns="category", values="price_index")
+    pivot.columns.name = None
+    pivot.index.name = None
+    return pivot
+
+
+def calculate_basket_cost(df: pd.DataFrame) -> pd.DataFrame:
+    """
+    Total 'market basket' cost per store = sum of per-category average prices.
+    basket_index: cheapest store = 100.  premium_pct: % above cheapest.
+    """
+    if df.empty:
+        return pd.DataFrame()
+
+    df2 = df.copy()
+    df2["date"] = df2["scraped_at"].dt.normalize()
+    latest_date_per = df2.groupby(["store", "product_id"])["date"].max().reset_index()
+    latest = df2.merge(latest_date_per, on=["store", "product_id", "date"])
+
+    cat = (
+        latest.groupby(["store", "category"])["price"]
+        .mean()
+        .reset_index()
+    )
+    basket = (
+        cat.groupby("store")["price"]
+        .sum()
+        .reset_index()
+        .rename(columns={"price": "basket_cost"})
+    )
+    basket["basket_cost"] = basket["basket_cost"].round(2)
+    basket = basket.sort_values("basket_cost").reset_index(drop=True)
+    min_cost = basket["basket_cost"].min()
+    basket["basket_index"] = (basket["basket_cost"] / min_cost * 100).round(1)
+    basket["premium_pct"] = (basket["basket_index"] - 100).round(1)
+    return basket
+
+
 def get_store_summary(metrics_df: pd.DataFrame) -> pd.DataFrame:
     if metrics_df.empty:
         return pd.DataFrame()

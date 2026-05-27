@@ -20,8 +20,8 @@ from datetime import datetime, timedelta
 from typing import List, Dict, Any
 
 from database import Database
-from scrapers import RohlikScraper, KauflandScraper, BillaScraper
-from metrics import calculate_metrics, get_store_summary
+from scrapers import RohlikScraper, KauflandScraper, BillaScraper, LidlScraper, AlbertScraper, PennyScraper
+from metrics import calculate_metrics, get_store_summary, calculate_price_index, calculate_basket_cost
 from report import generate_report
 
 
@@ -44,6 +44,41 @@ DEMO_PRODUCTS: List[tuple] = [
     ("Chleba kmínový 500g",         "Bread & Bakery",      "500 g", 42.90, "Rohlik.cz"),
     ("Coca-Cola 2L",                "Beverages",           "2 l",   49.90, "Rohlik.cz"),
     ("Minerální voda Mattoni 1.5L", "Beverages",           "1.5 l", 18.90, "Rohlik.cz"),
+    # Lidl
+    ("Mléko plnotučné 1L",         "Dairy & Eggs",        "1 l",   22.90, "Lidl.cz"),
+    ("Vejce M 10ks",                "Dairy & Eggs",        "10 ks", 68.90, "Lidl.cz"),
+    ("Máslo 82% 250g",              "Dairy & Eggs",        "250 g", 52.90, "Lidl.cz"),
+    ("Jogurt bílý 150g",            "Dairy & Eggs",        "150 g", 11.90, "Lidl.cz"),
+    ("Kuřecí stehna 500g",          "Meat & Fish",         "500 g", 112.0, "Lidl.cz"),
+    ("Losos uzený 130g",            "Meat & Fish",         "130 g", 89.90, "Lidl.cz"),
+    ("Banány 1kg",                  "Fruits & Vegetables", "1 kg",  26.90, "Lidl.cz"),
+    ("Jablka 1kg",                  "Fruits & Vegetables", "1 kg",  34.90, "Lidl.cz"),
+    ("Chleb kmínový 500g",          "Bread & Bakery",      "500 g", 35.90, "Lidl.cz"),
+    ("Minerální voda 1.5L",         "Beverages",           "1.5 l", 13.90, "Lidl.cz"),
+    ("Džus pomerančový 1L",         "Beverages",           "1 l",   52.90, "Lidl.cz"),
+    # Albert
+    ("Mléko čerstvé 1L",            "Dairy & Eggs",        "1 l",   27.90, "Albert.cz"),
+    ("Vejce L 10ks",                "Dairy & Eggs",        "10 ks", 76.90, "Albert.cz"),
+    ("Máslo extra 250g",            "Dairy & Eggs",        "250 g", 57.90, "Albert.cz"),
+    ("Tvaroh 250g",                 "Dairy & Eggs",        "250 g", 24.90, "Albert.cz"),
+    ("Kuřecí prsa 500g",            "Meat & Fish",         "500 g", 122.0, "Albert.cz"),
+    ("Treska filé 300g",            "Meat & Fish",         "300 g", 119.0, "Albert.cz"),
+    ("Banány 1kg",                  "Fruits & Vegetables", "1 kg",  28.90, "Albert.cz"),
+    ("Rajčata 500g",                "Fruits & Vegetables", "500 g", 44.90, "Albert.cz"),
+    ("Chléb celozrnný 500g",        "Bread & Bakery",      "500 g", 41.90, "Albert.cz"),
+    ("Minerální voda 1.5L",         "Beverages",           "1.5 l", 16.90, "Albert.cz"),
+    ("Džus jablečný 1L",            "Beverages",           "1 l",   44.90, "Albert.cz"),
+    # Penny
+    ("Mléko trvanlivé 1L",          "Dairy & Eggs",        "1 l",   23.90, "Penny.cz"),
+    ("Vejce M 10ks",                "Dairy & Eggs",        "10 ks", 69.90, "Penny.cz"),
+    ("Jogurt ovocný 150g",          "Dairy & Eggs",        "150 g", 12.90, "Penny.cz"),
+    ("Kuřecí řízky 500g",           "Meat & Fish",         "500 g", 105.0, "Penny.cz"),
+    ("Vepřová pečeně 500g",         "Meat & Fish",         "500 g", 99.90, "Penny.cz"),
+    ("Banány 1kg",                  "Fruits & Vegetables", "1 kg",  27.90, "Penny.cz"),
+    ("Brambory 1kg",                "Fruits & Vegetables", "1 kg",  22.90, "Penny.cz"),
+    ("Rohlíky 5ks",                 "Bread & Bakery",      "5 ks",  14.90, "Penny.cz"),
+    ("Limonáda 2L",                 "Beverages",           "2 l",   38.90, "Penny.cz"),
+    ("Voda 2L",                     "Beverages",           "2 l",   16.90, "Penny.cz"),
     # Kaufland
     ("Mléko plnotučné 1L",          "Dairy & Eggs",        "1 l",   24.90, "Kaufland.cz"),
     ("Vejce M 10ks",                "Dairy & Eggs",        "10 ks", 71.90, "Kaufland.cz"),
@@ -118,9 +153,10 @@ def seed_demo_data(db: Database, days: int = 400):
             )
 
     db.save_prices(records)
+    n_stores = len({p[4] for p in DEMO_PRODUCTS})
     print(
         f"Seeded {len(records)} price records "
-        f"({len(DEMO_PRODUCTS)} products × {days + 1} days across 3 stores)"
+        f"({len(DEMO_PRODUCTS)} products × {days + 1} days across {n_stores} stores)"
     )
 
 
@@ -132,6 +168,9 @@ SCRAPER_MAP = {
     "rohlik":   RohlikScraper,
     "kaufland": KauflandScraper,
     "billa":    BillaScraper,
+    "lidl":     LidlScraper,
+    "albert":   AlbertScraper,
+    "penny":    PennyScraper,
 }
 
 
@@ -188,9 +227,11 @@ def main():
             print("No data in database. Run --seed or --scrape first.")
             db.close()
             return
-        metrics_df   = calculate_metrics(df)
+        metrics_df    = calculate_metrics(df)
         store_summary = get_store_summary(metrics_df)
-        generate_report(df, metrics_df, store_summary, args.output)
+        basket_df     = calculate_basket_cost(df)
+        price_idx_df  = calculate_price_index(df)
+        generate_report(df, metrics_df, store_summary, basket_df, price_idx_df, args.output)
         print(f"Open {args.output} in your browser to view the report.")
 
     db.close()

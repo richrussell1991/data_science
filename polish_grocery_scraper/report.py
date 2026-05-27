@@ -13,6 +13,8 @@ def generate_report(
     df: pd.DataFrame,
     metrics_df: pd.DataFrame,
     store_summary: pd.DataFrame,
+    basket_df: pd.DataFrame,
+    price_index_df: pd.DataFrame,
     output_path: str = "report.html",
 ):
     figs: dict = {}
@@ -71,6 +73,47 @@ def generate_report(
                 margin=dict(l=320),
             )
             figs["movers"] = fig.to_html(include_plotlyjs=False, full_html=False, div_id="chart-movers")
+
+    # Basket cost chart
+    if not basket_df.empty:
+        colors = [
+            f"hsl({int(120 - 120 * (row.premium_pct / max(basket_df.premium_pct.max(), 1)))}, 70%, 45%)"
+            for _, row in basket_df.iterrows()
+        ]
+        labels = [
+            f"{row.basket_cost:.2f} PLN" + (f"  (+{row.premium_pct:.0f}%)" if row.premium_pct > 0 else "  (cheapest)")
+            for _, row in basket_df.iterrows()
+        ]
+        fig = go.Figure(go.Bar(
+            x=basket_df["basket_cost"],
+            y=basket_df["store"],
+            orientation="h",
+            marker_color=colors,
+            text=labels,
+            textposition="outside",
+        ))
+        fig.update_layout(
+            title="Market Basket Cost by Store (sum of category averages, PLN)",
+            xaxis_title="Basket Cost (PLN)",
+            height=max(300, len(basket_df) * 55),
+            margin=dict(r=200),
+            xaxis=dict(range=[0, basket_df["basket_cost"].max() * 1.35]),
+        )
+        figs["basket"] = fig.to_html(include_plotlyjs=False, full_html=False, div_id="chart-basket")
+
+    # Category price index heatmap
+    if not price_index_df.empty:
+        fig = px.imshow(
+            price_index_df,
+            text_auto=".0f",
+            color_continuous_scale="RdYlGn_r",
+            color_continuous_midpoint=110,
+            zmin=100,
+            title="Price Index by Store & Category (cheapest store = 100)",
+            labels={"color": "Index"},
+        )
+        fig.update_layout(xaxis_title="Category", yaxis_title="Store", height=350)
+        figs["price_index"] = fig.to_html(include_plotlyjs=False, full_html=False, div_id="chart-price-index")
 
     html = _build_html(metrics_df, store_summary, figs)
     with open(output_path, "w", encoding="utf-8") as f:
@@ -177,9 +220,19 @@ def _build_html(metrics_df: pd.DataFrame, store_summary: pd.DataFrame, figs: dic
 <body>
 <div class="header">
   <h1>Polish Grocery Price Tracker</h1>
-  <p>Biedronka.pl &bull; Frisco.pl &bull; Kaufland.pl &mdash; Last updated: {now}</p>
+  <p>Biedronka.pl &bull; Frisco.pl &bull; Kaufland.pl &bull; Lidl.pl &bull; Auchan.pl &bull; Carrefour.pl &mdash; Last updated: {now}</p>
 </div>
 <div class="container">
+
+  <div class="section">
+    <h2>Price Level Comparison</h2>
+    {figs.get("basket", "<p class='muted'>Not enough data.</p>")}
+    {figs.get("price_index", "")}
+    <p class="muted" style="margin-top:8px;font-size:.78em">
+      Basket = sum of average prices across all 5 categories per store &bull;
+      Index 100 = cheapest store in that category
+    </p>
+  </div>
 
   <div class="section">
     <h2>Store Summary</h2>
